@@ -10,6 +10,7 @@
 - Provides a RESTful API to store and query data related to a [smart meter](https://en.wikipedia.org/wiki/Smart_meter)
 - Provides a RESTful API to store and query data related to environmental sensor readings (temperature and humidity)
 - Ability to send gas meter readings to [mindergas.nl](https://mindergas.nl) on a daily basis
+- Optional forwarding of saved meter readings and power measurements to Home Assistant as individual sensors
 
 ## Links
 * [home-sensors](https://github.com/bassages/home-sensors)

@@ -5,7 +5,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -35,21 +34,20 @@ class MeterstandServiceTest {
     MeterstandRepository meterstandRepository;
     @Mock
     Clock clock;
-    @Mock
-    SimpMessagingTemplate messagingTemplate;
 
     @Test
-    void whenSaveThenDelegatedToRepositoryAndEventSend() {
+    void whenSaveThenDelegatedToRepositoryAndSavedMeterstandReturned() {
         // given
         final Meterstand meterstand = aMeterstand().build();
-        when(meterstandRepository.save(meterstand)).thenReturn(meterstand);
+        final Meterstand savedMeterstand = aMeterstand().withId(42L).build();
+        when(meterstandRepository.save(meterstand)).thenReturn(savedMeterstand);
 
         // when
-        final Meterstand savedMeterstand = meterstandService.save(meterstand);
+        final Meterstand result = meterstandService.save(meterstand);
 
         // then
-        assertThat(savedMeterstand).isSameAs(meterstand);
-        verify(messagingTemplate).convertAndSend(MeterstandService.TOPIC, meterstand);
+        assertThat(result).isSameAs(savedMeterstand);
+        verify(meterstandRepository).save(meterstand);
     }
 
     @Test

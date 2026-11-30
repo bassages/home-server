@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.LoggingEvent;
 import nl.homeserver.CaptureLogging;
 import nl.homeserver.energy.StroomTariefIndicator;
+import nl.homeserver.energy.homeassistant.HomeAssistantUploader;
 import nl.homeserver.energy.meterreading.Meterstand;
 import nl.homeserver.energy.meterreading.MeterstandService;
 import nl.homeserver.energy.opgenomenvermogen.OpgenomenVermogen;
@@ -13,8 +14,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -24,9 +29,18 @@ import java.util.List;
 
 import static java.math.BigDecimal.TEN;
 import static nl.homeserver.energy.StroomTariefIndicator.NORMAAL;
+import static nl.homeserver.energy.slimmemeter.SlimmeMeterController.TOPIC_METERSTAND;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SlimmeMeterControllerTest {
@@ -38,6 +52,12 @@ class SlimmeMeterControllerTest {
     OpgenomenVermogenService opgenomenVermogenService;
     @Mock
     MeterstandService meterstandService;
+    @Mock
+    ObjectProvider<HomeAssistantUploader> homeAssistantUploaderProvider;
+    @Mock
+    HomeAssistantUploader homeAssistantUploader;
+    @Mock
+    SimpMessagingTemplate messagingTemplate;
 
     @Captor
     ArgumentCaptor<Meterstand> meterstandCaptor;
@@ -46,6 +66,7 @@ class SlimmeMeterControllerTest {
 
     @Test
     void whenSaveThenMeterstandAndOpgenomenVermogenSaved() {
+        // given
         final DsmrReading dsmrReading = new DsmrReading();
         final LocalDateTime dateTime = LocalDate.of(2016, Month.NOVEMBER, 12).atTime(14, 18);
         dsmrReading.setDatumtijd(dateTime);
@@ -74,8 +95,10 @@ class SlimmeMeterControllerTest {
         langeStroomStoring.setDuurVanStoringInSeconden(120L);
         dsmrReading.setLangeStroomStoringen(List.of(langeStroomStoring));
 
+        // when
         slimmeMeterController.save(dsmrReading);
 
+        // then
         verify(meterstandService).save(meterstandCaptor.capture());
         final Meterstand savedMeterstand = meterstandCaptor.getValue();
         assertThat(savedMeterstand.getDateTime()).isEqualTo(dateTime);
@@ -93,29 +116,114 @@ class SlimmeMeterControllerTest {
         assertThat(opgenomenVermogenCaptor.getValue().getActivePowerL2InWatts()).isEqualTo(202);
         assertThat(opgenomenVermogenCaptor.getValue().getActivePowerL3InWatts()).isEqualTo(121);
         assertThat(opgenomenVermogenCaptor.getValue().getTariefIndicator()).isEqualTo(stroomTariefIndicator);
+        verify(messagingTemplate).convertAndSend(eq(TOPIC_METERSTAND), same(savedMeterstand));
+        verifyNoInteractions(homeAssistantUploader);
     }
 
     @Test
-    void whenSaveTwiceWithinTenSecondsThenSecondReadingNotSaved() {
+    void whenSaveTwiceWithinTenSecondsThenBothForwardedButOnlyFirstSaved() {
         // given
         final LocalDateTime firstReadingTime = LocalDate.of(2016, Month.NOVEMBER, 12).atTime(14, 18);
         final DsmrReading firstDsmrReading = createBasicDsmrReading(firstReadingTime);
 
         final LocalDateTime secondReadingTime = firstReadingTime.plusSeconds(9);
         final DsmrReading secondDsmrReading = createBasicDsmrReading(secondReadingTime);
+        when(homeAssistantUploaderProvider.getIfAvailable()).thenReturn(homeAssistantUploader);
 
         // when
         slimmeMeterController.save(firstDsmrReading);
         slimmeMeterController.save(secondDsmrReading);
 
         // then
-        verify(meterstandService, times(1)).save(meterstandCaptor.capture());
-        verify(opgenomenVermogenService, times(1)).save(opgenomenVermogenCaptor.capture());
+        verify(homeAssistantUploader, times(2)).accept(meterstandCaptor.capture(), opgenomenVermogenCaptor.capture());
+        assertThat(meterstandCaptor.getAllValues()).extracting(Meterstand::getDateTime)
+                .containsExactly(firstReadingTime, secondReadingTime);
+        assertThat(opgenomenVermogenCaptor.getAllValues()).extracting(OpgenomenVermogen::getDatumtijd)
+                .containsExactly(firstReadingTime, secondReadingTime);
+        assertThat(meterstandCaptor.getAllValues()).allSatisfy(meterstand -> {
+            assertThat(meterstand.getMeterIdElectricity()).isEqualTo("METER_ID_ELEC");
+            assertThat(meterstand.getMeterIdGas()).isEqualTo("METER_ID_GAS");
+            verify(messagingTemplate).convertAndSend(eq(TOPIC_METERSTAND), same(meterstand));
+        });
+        verify(meterstandService).save(same(meterstandCaptor.getAllValues().getFirst()));
+        verify(opgenomenVermogenService).save(same(opgenomenVermogenCaptor.getAllValues().getFirst()));
+        verifyNoMoreInteractions(meterstandService, opgenomenVermogenService, messagingTemplate);
+    }
 
-        assertThat(meterstandCaptor.getValue().getDateTime()).isEqualTo(firstReadingTime);
-        assertThat(meterstandCaptor.getValue().getMeterIdElectricity()).isEqualTo("METER_ID_ELEC");
-        assertThat(meterstandCaptor.getValue().getMeterIdGas()).isEqualTo("METER_ID_GAS");
-        assertThat(opgenomenVermogenCaptor.getValue().getDatumtijd()).isEqualTo(firstReadingTime);
+    @Test
+    void whenSaveTwiceTenSecondsApartThenBothReadingsSaved() {
+        // given
+        final LocalDateTime firstReadingTime = LocalDateTime.of(2026, 11, 30, 18, 12);
+        final LocalDateTime secondReadingTime = firstReadingTime.plusSeconds(10);
+        final DsmrReading firstReading = createBasicDsmrReading(firstReadingTime);
+        final DsmrReading secondReading = createBasicDsmrReading(secondReadingTime);
+
+        // when
+        slimmeMeterController.save(firstReading);
+        slimmeMeterController.save(secondReading);
+
+        // then
+        verify(meterstandService, times(2)).save(meterstandCaptor.capture());
+        verify(opgenomenVermogenService, times(2)).save(opgenomenVermogenCaptor.capture());
+        assertThat(meterstandCaptor.getAllValues()).extracting(Meterstand::getDateTime)
+                .containsExactly(firstReadingTime, secondReadingTime);
+        assertThat(opgenomenVermogenCaptor.getAllValues()).extracting(OpgenomenVermogen::getDatumtijd)
+                .containsExactly(firstReadingTime, secondReadingTime);
+    }
+
+    @Test
+    void givenHomeAssistantEnabledThenMappedReadingsArePublishedAndUploadedBeforeBothSaves() {
+        // given
+        final DsmrReading reading = createBasicDsmrReading(LocalDateTime.of(2026, 11, 30, 18, 12));
+        when(homeAssistantUploaderProvider.getIfAvailable()).thenReturn(homeAssistantUploader);
+
+        // when
+        slimmeMeterController.save(reading);
+
+        // then
+        final InOrder inOrder = inOrder(messagingTemplate, homeAssistantUploader, opgenomenVermogenService, meterstandService);
+        inOrder.verify(messagingTemplate).convertAndSend(eq(TOPIC_METERSTAND), meterstandCaptor.capture());
+        inOrder.verify(homeAssistantUploader).accept(same(meterstandCaptor.getValue()), opgenomenVermogenCaptor.capture());
+        inOrder.verify(opgenomenVermogenService).save(same(opgenomenVermogenCaptor.getValue()));
+        inOrder.verify(meterstandService).save(same(meterstandCaptor.getValue()));
+        assertThat(meterstandCaptor.getValue().getDateTime()).isEqualTo(reading.getDatumtijd());
+        assertThat(opgenomenVermogenCaptor.getValue().getDatumtijd()).isEqualTo(reading.getDatumtijd());
+    }
+
+    @Test
+    void givenMeterstandStorageFailsThenLiveReadingsAreStillPublishedAndUploaded() {
+        // given
+        final DsmrReading reading = createBasicDsmrReading(LocalDateTime.of(2026, 11, 30, 18, 12));
+        final DataIntegrityViolationException failure = new DataIntegrityViolationException("Cannot save meter reading");
+        when(meterstandService.save(any())).thenThrow(failure);
+        when(homeAssistantUploaderProvider.getIfAvailable()).thenReturn(homeAssistantUploader);
+
+        // when
+        final Throwable thrown = catchThrowable(() -> slimmeMeterController.save(reading));
+
+        // then
+        assertThat(thrown).isSameAs(failure);
+        verify(homeAssistantUploader).accept(meterstandCaptor.capture(), opgenomenVermogenCaptor.capture());
+        verify(messagingTemplate).convertAndSend(eq(TOPIC_METERSTAND), same(meterstandCaptor.getValue()));
+        verify(opgenomenVermogenService).save(same(opgenomenVermogenCaptor.getValue()));
+    }
+
+    @Test
+    void givenPowerStorageFailsThenLiveReadingsAreStillPublishedAndUploaded() {
+        // given
+        final DsmrReading reading = createBasicDsmrReading(LocalDateTime.of(2026, 11, 30, 18, 12));
+        final DataIntegrityViolationException failure = new DataIntegrityViolationException("Cannot save power reading");
+        when(opgenomenVermogenService.save(any())).thenThrow(failure);
+        when(homeAssistantUploaderProvider.getIfAvailable()).thenReturn(homeAssistantUploader);
+
+        // when
+        final Throwable thrown = catchThrowable(() -> slimmeMeterController.save(reading));
+
+        // then
+        assertThat(thrown).isSameAs(failure);
+        verify(homeAssistantUploader).accept(meterstandCaptor.capture(), opgenomenVermogenCaptor.capture());
+        verify(messagingTemplate).convertAndSend(eq(TOPIC_METERSTAND), same(meterstandCaptor.getValue()));
+        verifyNoInteractions(meterstandService);
     }
 
     @CaptureLogging(SlimmeMeterController.class)
@@ -140,7 +248,7 @@ class SlimmeMeterControllerTest {
         assertThat(loggingEvent.getFormattedMessage()).startsWith("DsmrReading(");
     }
 
-    private DsmrReading createBasicDsmrReading(final LocalDateTime localDateTime) {
+    DsmrReading createBasicDsmrReading(final LocalDateTime localDateTime) {
         final DsmrReading dsmrReading = new DsmrReading();
         dsmrReading.setDatumtijd(localDateTime);
         dsmrReading.setStroomTariefIndicator((int) NORMAAL.getId());

@@ -2,7 +2,6 @@ package nl.homeserver.energy.meterreading;
 
 import lombok.RequiredArgsConstructor;
 import nl.homeserver.DatePeriod;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -17,12 +16,9 @@ import static java.time.LocalDate.now;
 @Service
 public class MeterstandService {
 
-    static final String TOPIC = "/topic/meterstand";
-
     private final MostResentMeterstandOpDagService mostResentMeterstandOpDagService;
     private final MeterstandRepository meterstandRepository;
     private final Clock clock;
-    private final SimpMessagingTemplate messagingTemplate;
 
     @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
     private Optional<Meterstand> mostRecentlySavedMeterstand = Optional.empty();
@@ -30,7 +26,9 @@ public class MeterstandService {
     public Meterstand save(final Meterstand meterstand) {
         final Meterstand savedMeterStand = meterstandRepository.save(meterstand);
         mostRecentlySavedMeterstand = Optional.of(savedMeterStand);
-        messagingTemplate.convertAndSend(TOPIC, meterstand);
+
+
+
         return savedMeterStand;
     }
 

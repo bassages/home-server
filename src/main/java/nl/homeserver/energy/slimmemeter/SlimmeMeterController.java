@@ -9,12 +9,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import nl.homeserver.config.Paths;
 import nl.homeserver.energy.StroomTariefIndicator;
+import nl.homeserver.energy.homeassistant.HomeAssistantUploader;
 import nl.homeserver.energy.meterreading.Meterstand;
 import nl.homeserver.energy.meterreading.MeterstandService;
 import nl.homeserver.energy.opgenomenvermogen.OpgenomenVermogen;
 import nl.homeserver.energy.opgenomenvermogen.OpgenomenVermogenService;
 import org.apache.commons.lang3.builder.RecursiveToStringStyle;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,13 +32,19 @@ import javax.annotation.Nullable;
 @RequiredArgsConstructor
 class SlimmeMeterController {
 
+    private static final int MIN_METER_READING_STORAGE_INTERVAL_SECONDS = 10;
+    static final String TOPIC_METERSTAND = "/topic/meterstand";
+
     private final OpgenomenVermogenService opgenomenVermogenService;
     private final MeterstandService meterstandService;
+    private final ObjectProvider<HomeAssistantUploader> homeAssistantUploaderProvider;
 
     private LocalDateTime lastTimeMeterReadingWasSaved = null;
 
     private static final int GAS_SCALE = 3;
     private static final int ELECTRICITY_SCALE = 3;
+
+    private final SimpMessagingTemplate messagingTemplate;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -44,30 +53,34 @@ class SlimmeMeterController {
             log.info(dsmrReading.toString(), new RecursiveToStringStyle());
         }
 
+        final OpgenomenVermogen opgenomenVermogen = mapToOpgenomenVermogen(dsmrReading);
+        final Meterstand meterstand = mapToMeterStand(dsmrReading);
+
+        messagingTemplate.convertAndSend(TOPIC_METERSTAND, meterstand);
+        uploadToHomeAssistant(meterstand, opgenomenVermogen);
+
         if (itIsTimeToStoreNewMeterReading(dsmrReading)) {
             lastTimeMeterReadingWasSaved = dsmrReading.getDatumtijd();
-            saveMeterReading(dsmrReading);
-            saveOpgenomenVermogen(dsmrReading);
+
+            opgenomenVermogenService.save(opgenomenVermogen);
+            meterstandService.save(meterstand);
         } else {
-            log.debug("Ignoring meter reading because it is too soon after the last one. Last saved: {}, current: {}", lastTimeMeterReadingWasSaved, dsmrReading.getDatumtijd());
+            log.debug("Not saving meter reading because it is too soon after the last one. Last saved: {}, current: {}", lastTimeMeterReadingWasSaved, dsmrReading.getDatumtijd());
         }
     }
 
     private boolean itIsTimeToStoreNewMeterReading(final DsmrReading dsmrReading) {
-        return lastTimeMeterReadingWasSaved == null || Duration.between(lastTimeMeterReadingWasSaved, dsmrReading.getDatumtijd()).getSeconds() >= 10;
+        return lastTimeMeterReadingWasSaved == null || Duration.between(lastTimeMeterReadingWasSaved, dsmrReading.getDatumtijd()).getSeconds() >= MIN_METER_READING_STORAGE_INTERVAL_SECONDS;
     }
 
-    private void saveMeterReading(final @RequestBody DsmrReading dsmrReading) {
-        final Meterstand meterstand = mapToMeterStand(dsmrReading);
-        meterstandService.save(meterstand);
+    private void uploadToHomeAssistant(final Meterstand meterstand, final OpgenomenVermogen opgenomenVermogen) {
+        final HomeAssistantUploader uploader = homeAssistantUploaderProvider.getIfAvailable();
+        if (uploader != null) {
+            uploader.accept(meterstand, opgenomenVermogen);
+        }
     }
 
-    private void saveOpgenomenVermogen(final @RequestBody DsmrReading dsmrReading) {
-        final OpgenomenVermogen opgenomenVermogen = mapToOpgenomenVermogen(dsmrReading);
-        opgenomenVermogenService.save(opgenomenVermogen);
-    }
-
-    private Meterstand mapToMeterStand(final DsmrReading dsmrReading) {
+    public Meterstand mapToMeterStand(final DsmrReading dsmrReading) {
         final Meterstand meterstand = new Meterstand();
         meterstand.setDateTime(dsmrReading.getDatumtijd());
         meterstand.setStroomTariefIndicator(StroomTariefIndicator.byId(dsmrReading.getStroomTariefIndicator().shortValue()));
