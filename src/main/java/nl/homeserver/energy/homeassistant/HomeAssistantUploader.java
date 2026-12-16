@@ -9,15 +9,19 @@ import reactor.core.Exceptions;
 
 import javax.annotation.Nullable;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 public class HomeAssistantUploader implements AutoCloseable {
+
+    private static final long UPLOAD_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(3);
 
     private final HomeAssistantClient client;
     private final ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
     @Nullable
     private List<HomeAssistantSensor> pending;
     private boolean uploading;
+    private long lastUploadStartedAtNanos;
 
     HomeAssistantUploader(final HomeAssistantClient client) {
         this.client = client;
@@ -47,14 +51,32 @@ public class HomeAssistantUploader implements AutoCloseable {
 
     private void uploadPending() {
         try {
-            List<HomeAssistantSensor> snapshot;
-            while ((snapshot = nextReading()) != null) {
+            while (true) {
+                waitForUploadInterval();
+                final List<HomeAssistantSensor> snapshot = nextReading();
+                if (snapshot == null) {
+                    return;
+                }
+                lastUploadStartedAtNanos = System.nanoTime();
                 client.upload(snapshot);
             }
+        } catch (final InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            log.debug("Home Assistant upload interrupted during shutdown");
         } finally {
             synchronized (this) {
                 uploading = false;
                 startUploadIfNecessary();
+            }
+        }
+    }
+
+    private void waitForUploadInterval() throws InterruptedException {
+        if (lastUploadStartedAtNanos != 0) {
+            final long elapsed = System.nanoTime() - lastUploadStartedAtNanos;
+            final long remaining = UPLOAD_INTERVAL_NANOS - elapsed;
+            if (remaining > 0) {
+                TimeUnit.NANOSECONDS.sleep(remaining);
             }
         }
     }

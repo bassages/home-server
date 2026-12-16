@@ -105,7 +105,7 @@ class HomeAssistantUploaderTest {
             uploader.accept(reading(100), power(1000));
 
             // then
-            await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
             verify(client, times(2)).upload(snapshots.capture());
             assertThat(snapshots.getAllValues()).extracting(snapshot -> snapshot.getFirst().state())
                     .containsExactly("100", "100");
@@ -148,7 +148,7 @@ class HomeAssistantUploaderTest {
             } finally {
                 release.countDown();
             }
-            await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
             verify(client, times(2)).upload(snapshots.capture());
             assertThat(snapshots.getAllValues()).extracting(snapshot -> snapshot.getFirst().state())
                     .containsExactly("100", "300");
@@ -171,7 +171,7 @@ class HomeAssistantUploaderTest {
             uploader.accept(reading(200), power(2000));
 
             // then
-            await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> verify(client, times(2)).upload(anyList()));
             verify(client, times(2)).upload(snapshots.capture());
             assertThat(snapshots.getAllValues()).extracting(snapshot -> snapshot.getFirst().state())
                     .containsExactly("100", "200");

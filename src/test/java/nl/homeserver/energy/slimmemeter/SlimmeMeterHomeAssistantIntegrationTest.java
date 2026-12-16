@@ -99,7 +99,7 @@ class SlimmeMeterHomeAssistantIntegrationTest {
     void whenReadingsArriveThenMeterstandAndPowerAreUploadedWithoutStorageThrottling() throws Exception {
         // given
         postReading("2026-11-30T16:22:56", "12345.6789");
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
             assertEquals("""
                     {"state":"12345.679","attributes":{"meter_id_electricity":"ELECTRICITY"}}
                     """, PAYLOADS.get("/api/states/sensor.home_server_energy_tariff_1"), LENIENT);
@@ -149,16 +149,17 @@ class SlimmeMeterHomeAssistantIntegrationTest {
 
         verify(meterstandRepository, times(1)).save(any());
         verify(opgenomenVermogenRepository, times(1)).save(any());
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(HOME_ASSISTANT.getRequestCount()).isEqualTo(28));
         assertThat(HOME_ASSISTANT.getRequestCount()).isEqualTo(28);
 
         // when
         postReading("2026-11-30T16:23:06", "12346.1234");
 
         // then
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("""
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> assertEquals("""
                 {"state":"12346.123","attributes":{"meter_id_electricity":"ELECTRICITY"}}
                 """, PAYLOADS.get("/api/states/sensor.home_server_energy_tariff_1"), LENIENT));
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("""
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> assertEquals("""
                 {"attributes":{"meter_id_electricity":"ELECTRICITY","tariff_indicator":2}}
                 """, PAYLOADS.get("/api/states/sensor.home_server_current_l3"), LENIENT));
         assertThat(HOME_ASSISTANT.getRequestCount()).isEqualTo(42);
