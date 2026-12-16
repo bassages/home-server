@@ -31,7 +31,6 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -102,10 +101,10 @@ class SlimmeMeterHomeAssistantIntegrationTest {
         postReading("2026-11-30T16:22:56", "12345.6789");
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             assertEquals("""
-                    {"state":"12345.679","attributes":{"datumtijd":"2026-11-30T16:22:56"}}
+                    {"state":"12345.679","attributes":{"meter_id_electricity":"ELECTRICITY"}}
                     """, PAYLOADS.get("/api/states/sensor.home_server_energy_tariff_1"), LENIENT);
             assertEquals("""
-                    {"attributes":{"datumtijd":"2026-11-30T16:22:56"}}
+                    {"attributes":{"meter_id_electricity":"ELECTRICITY","tariff_indicator":2}}
                     """, PAYLOADS.get("/api/states/sensor.home_server_current_l3"), LENIENT);
         });
         assertThat(HOME_ASSISTANT.getRequestCount()).isEqualTo(14);
@@ -134,24 +133,17 @@ class SlimmeMeterHomeAssistantIntegrationTest {
                     {
                       "state": "12346.000",
                       "attributes": {
-                        "datumtijd": "2026-11-30T16:22:57",
-                        "meterIdentificatieStroom": "ELECTRICITY"
+                        "meter_id_electricity": "ELECTRICITY"
                       }
                     }
                     """, PAYLOADS.get("/api/states/sensor.home_server_energy_tariff_1"), LENIENT);
-            for (final Map.Entry<String, String> expected : Map.ofEntries(
-                    entry("energy_tariff_2", "23456.789"), entry("gas_total", "3456.789"), entry("electricity_tariff", "2"),
-                    entry("power_total", "1234"), entry("power_l1", "400"), entry("power_l2", "410"), entry("power_l3", "424"),
-                    entry("voltage_l1", "229"), entry("voltage_l2", "230"), entry("voltage_l3", "231"),
-                    entry("current_l1", "1"), entry("current_l2", "2"), entry("current_l3", "3")
-            ).entrySet()) {
-                assertEquals("""
-                                {"state":"%s","attributes":{"datumtijd":"2026-11-30T16:22:57"}}
-                                """.formatted(expected.getValue()),
-                        PAYLOADS.get("/api/states/sensor.home_server_" + expected.getKey()), LENIENT);
-            }
             assertThat(PAYLOADS.values()).allSatisfy(payload ->
-                    assertThat(payload).doesNotContain("tekstBericht", "langeStroomStoringen", "power_returned"));
+                    assertThat(payload).doesNotContain("datumtijd", "meterIdentificatie", "tariefIndicator",
+                            "tekstBericht", "langeStroomStoringen", "power_returned"));
+            assertThat(PAYLOADS.get("/api/states/sensor.home_server_gas_total"))
+                    .contains("\"meter_id_gas\":\"GAS\"");
+            assertThat(PAYLOADS.get("/api/states/sensor.home_server_power_total"))
+                    .contains("\"meter_id_electricity\":\"ELECTRICITY\"", "\"tariff_indicator\":2");
             assertThat(AUTHORIZATION.values()).containsOnly("Bearer integration-test-token");
         });
 
@@ -164,10 +156,10 @@ class SlimmeMeterHomeAssistantIntegrationTest {
 
         // then
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("""
-                {"state":"12346.123","attributes":{"datumtijd":"2026-11-30T16:23:06"}}
+                {"state":"12346.123","attributes":{"meter_id_electricity":"ELECTRICITY"}}
                 """, PAYLOADS.get("/api/states/sensor.home_server_energy_tariff_1"), LENIENT));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals("""
-                {"attributes":{"datumtijd":"2026-11-30T16:23:06"}}
+                {"attributes":{"meter_id_electricity":"ELECTRICITY","tariff_indicator":2}}
                 """, PAYLOADS.get("/api/states/sensor.home_server_current_l3"), LENIENT));
         assertThat(HOME_ASSISTANT.getRequestCount()).isEqualTo(42);
         verify(meterstandRepository, times(2)).save(any());

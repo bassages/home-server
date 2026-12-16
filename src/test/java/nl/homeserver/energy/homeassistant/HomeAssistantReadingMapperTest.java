@@ -42,16 +42,15 @@ class HomeAssistantReadingMapperTest {
                 ));
         assertThat(sensor(sensors, "energy_tariff_1").state()).isEqualTo("12345.679");
         assertThat(sensor(sensors, "gas_total").state()).isEqualTo("3456.789");
-        assertThat(sensor(sensors, "energy_tariff_1").attributes()).containsEntry("datumtijd", "2026-11-30T16:22:56");
         for (final String suffix : List.of("power_total", "power_l1", "power_l2", "power_l3",
                 "voltage_l1", "voltage_l2", "voltage_l3", "current_l1", "current_l2", "current_l3")) {
             assertThat(sensor(sensors, suffix).attributes()).containsAllEntriesOf(Map.of(
-                    "datumtijd", "2026-11-30T16:22:57",
-                    "meterIdentificatieStroom", "ELECTRICITY",
-                    "tariefIndicator", NORMAAL.getId(),
+                    "meter_id_electricity", "ELECTRICITY",
+                    "tariff_indicator", NORMAAL.getId(),
                     "state_class", "measurement"
-            ));
+            )).doesNotContainKey("datumtijd");
         }
+        assertThat(sensor(sensors, "energy_tariff_1").attributes()).doesNotContainKey("datumtijd");
         assertThat(sensor(sensors, "power_total").attributes()).containsEntry("unit_of_measurement", "W").containsEntry("device_class", "power");
         assertThat(sensor(sensors, "voltage_l1").attributes()).containsEntry("unit_of_measurement", "V").containsEntry("device_class", "voltage");
         assertThat(sensor(sensors, "current_l1").attributes()).containsEntry("unit_of_measurement", "A").containsEntry("device_class", "current");
@@ -91,7 +90,7 @@ class HomeAssistantReadingMapperTest {
         assertThat(sensor(sensors, "power_total").state()).isEqualTo("1234");
         assertThat(sensor(sensors, "voltage_l1").state()).isEqualTo("229");
         assertThat(sensor(sensors, "current_l1").state()).isEqualTo("0");
-        assertThat(sensor(sensors, "power_total").attributes()).containsEntry("datumtijd", "2026-11-30T16:22:57");
+        assertThat(sensor(sensors, "power_total").attributes()).doesNotContainKey("datumtijd");
     }
 
     @Test
@@ -114,17 +113,17 @@ class HomeAssistantReadingMapperTest {
                         "gas_total", "3456.789"
                 ));
         for (final HomeAssistantSensor sensor : sensors) {
-            assertThat(sensor.attributes()).containsEntry("datumtijd", "2026-11-30T16:22:56");
-            assertThat(sensor.attributes()).containsKey("friendly_name");
+            assertThat(sensor.attributes()).doesNotContainKey("datumtijd");
+            assertThat(sensor.attributes()).doesNotContainKey("friendly_name");
         }
         assertThat(sensor(sensors, "energy_tariff_1").attributes()).containsAllEntriesOf(Map.of(
                 "unit_of_measurement", "kWh", "device_class", "energy", "state_class", "total_increasing",
-                "meterIdentificatieStroom", "ELECTRICITY"
+                "meter_id_electricity", "ELECTRICITY"
         ));
         assertThat(sensor(sensors, "gas_total").attributes()).containsAllEntriesOf(Map.of(
                 "unit_of_measurement", "m³", "device_class", "gas", "state_class", "total_increasing",
-                "meterIdentificatieGas", "GAS"
-        )).doesNotContainKey("meterIdentificatieStroom");
+                "meter_id_gas", "GAS"
+        )).doesNotContainKey("meter_id_electricity");
         assertThat(sensor(sensors, "electricity_tariff").attributes()).doesNotContainKeys("unit_of_measurement", "device_class", "state_class");
     }
 
@@ -171,8 +170,8 @@ class HomeAssistantReadingMapperTest {
         // then
         final HomeAssistantSensor electricity = sensor(sensors, "energy_tariff_1");
         assertThat(electricity.state()).isEqualTo("12345.679");
-        assertThat(electricity.attributes()).containsEntry("meterIdentificatieStroom", "ELECTRICITY")
-                .containsEntry("datumtijd", "2026-11-30T16:22:56");
+        assertThat(electricity.attributes()).containsEntry("meter_id_electricity", "ELECTRICITY")
+                .doesNotContainKey("datumtijd");
         assertThatThrownBy(sensors::clear).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> electricity.attributes().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
